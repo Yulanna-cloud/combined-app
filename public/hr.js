@@ -1230,13 +1230,41 @@ function resumeUserText(name, resume) {
 // Автоанализ резюме, пришедшего из расширения (галочка «Сразу анализировать»).
 // Анализ идёт под вакансию САМОГО кандидата, а не под ту, что выбрана в списке
 // сейчас. Если ИИ занят предыдущим резюме — ждёт своей очереди.
+// Какие резюме сейчас анализируются (или ждут очереди) — по ним в карточке и в списке
+// показывается «⏳ анализируется», чтобы можно было спокойно уйти на другую страницу.
+const _analyzing = new Set();
+function finishAnalyzing(id) {
+  _analyzing.delete(id);
+  // Если эта карточка всё ещё открыта — показываем результат. Если пользователь
+  // ушёл на другую страницу или кандидата — ничего не трогаем, результат ждёт в списке.
+  const pc = document.getElementById('panel-candidate');
+  if (state.currentCandidateId === id && pc && pc.classList.contains('active')) openCandidate(id);
+  const pl = document.getElementById('panel-leads');
+  if (pl && pl.classList.contains('active')) renderLeads();
+}
+function analysisPlaceholder(c) {
+  if (_analyzing.has(c.id)) {
+    return `<div class="info-box info-blue" style="margin-bottom:12px;"><i class="ti ti-loader"></i><span>⏳ ИИ анализирует это резюме (обычно 15–30 секунд, при очереди дольше). Можно переключаться на другие страницы и вкладки — результат появится здесь и в списке «К покупке контактов».</span></div>`;
+  }
+  return `
+<div class="empty" style="margin-bottom:16px;"><i class="ti ti-file-text"></i><p>Анализ резюме ещё не проводился</p></div>
+${c.autoError ? `<div class="info-box info-amber" style="margin-bottom:12px;"><i class="ti ti-alert-triangle"></i><span>${escHtml(c.autoError)}</span></div>` : ''}
+<button class="btn btn-primary btn-full" style="margin-bottom:14px;" onclick="HR.reAnalyzeCandidate()">
+<i class="ti ti-sparkles"></i> Проанализировать резюме
+</button>
+${isAnonName(c.name) ? '' : crmExportBox(c.id)}`;
+}
+
 function autoAnalyzeCandidate(id, attempt) {
   attempt = attempt || 0;
   const c = state.candidates.find(x => x.id === id);
-  if (!c || c.rawAnalysis || !c.resume) return;
-  if (!state.apiKey) { c.autoError = 'Не указан API ключ в Настройках'; save(); toast('Автоанализ: сначала укажи API ключ в «Настройках»'); return; }
+  if (!c || c.rawAnalysis || !c.resume) { _analyzing.delete(id); return; }
+  if (!state.apiKey) { c.autoError = 'Не указан API ключ в Настройках'; save(); toast('Автоанализ: сначала укажи API ключ в «Настройках»'); finishAnalyzing(id); return; }
+  if (attempt === 0) c.autoError = '';
+  _analyzing.add(id);
   if (_apiBusy) {
     if (attempt < 150) setTimeout(() => autoAnalyzeCandidate(id, attempt + 1), 2000);
+    else { _analyzing.delete(id); }
     return;
   }
   const prevVac = state.currentVacancyId;
@@ -1248,7 +1276,7 @@ function autoAnalyzeCandidate(id, attempt) {
       loadingEl: document.createElement('div'),
       onSuccess: (text) => {
         const cc = state.candidates.find(x => x.id === id);
-        if (!cc) return;
+        if (!cc) { _analyzing.delete(id); return; }
         let verdict = '';
         if (/🟢/.test(text)) verdict = 'green';
         else if (/🟡/.test(text)) verdict = 'yellow';
@@ -1258,8 +1286,14 @@ function autoAnalyzeCandidate(id, attempt) {
         logAnalysisEvent(cc, text);
         save(); renderCandidates(); syncToSheets();
         toast('Готов анализ: ' + cc.name + (verdict === 'green' ? ' 🟢' : verdict === 'yellow' ? ' 🟡' : verdict === 'red' ? ' 🔴' : ''));
+        finishAnalyzing(id);
       },
-      onError: (msg) => { const cc = state.candidates.find(x => x.id === id); if (cc) { cc.autoError = msg || 'Ошибка анализа'; save(); } toast('Автоанализ не удался: ' + msg); }
+      onError: (msg) => {
+        const cc = state.candidates.find(x => x.id === id);
+        if (cc) { cc.autoError = msg || 'Ошибка анализа'; save(); }
+        toast('Автоанализ не удался: ' + msg);
+        finishAnalyzing(id);
+      }
     });
   } finally {
     state.currentVacancyId = prevVac; // системный промт уже собран с нужной вакансией
@@ -1299,7 +1333,7 @@ function renderLeads() {
     return;
   }
   box.innerHTML = list.map(c => {
-    const badge = c.verdict === 'green' ? '🟢 Подходит' : c.verdict === 'yellow' ? '🟡 Уточнить' : c.verdict === 'red' ? '🔴 Не подходит' : (c.autoError ? '⚠️ ' + escHtml(c.autoError) : '⏳ Не оценено');
+    const badge = c.verdict === 'green' ? '🟢 Подходит' : c.verdict === 'yellow' ? '🟡 Уточнить' : c.verdict === 'red' ? '🔴 Не подходит' : (_analyzing.has(c.id) ? '⏳ Анализируется…' : (c.autoError ? '⚠️ ' + escHtml(c.autoError.slice(0, 160)) : '⏳ Не оценено'));
     const label = escHtml(c.name.replace(/^Без ФИО · /, ''));
     const reason = c.rawAnalysis ? escHtml(extractReasonSummary(c.rawAnalysis).replace(/^Причина:\s*/, '').slice(0, 220)) : '';
     const link = /^https?:\/\//i.test(c.hhUrl || '')
@@ -1327,10 +1361,19 @@ function openLeadCandidate(id) {
   renderCandidates();
   openCandidate(id);
 }
+// «Не подходит» для резюме из холодного поиска: одним кликом, без подтверждения.
+// Резюме уходит в архив (из «К покупке контактов» пропадает), но НЕ удаляется:
+// ассистент запоминает его номер на HH, и если оно снова попадётся в поиске,
+// сразу скажет, что оно уже оценено — повторно анализировать и платить не придётся.
 function rejectLead(id) {
-  state.currentCandidateId = id;
-  archiveCandidate();   // для резюме без ФИО — только архив ассистента, в CRM не уходит
-  renderLeads();
+  const c = state.candidates.find(x => x.id === id);
+  if (!c) return;
+  c.archived = true; c.rejected = true; c.verdict = 'red';
+  c.archivedAt = new Date().toLocaleDateString('ru-RU'); c.updatedAt = Date.now();
+  if (state.currentCandidateId === id) state.currentCandidateId = null;
+  save(); renderCandidates(); syncToSheets();
+  toast('Убрано из списка. Если это резюме снова попадётся на HH, ассистент сразу скажет, что оно уже оценено.');
+  showPanel('leads');
 }
 
 function renderAnonBlock(c) {
@@ -1350,6 +1393,7 @@ function renderAnonBlock(c) {
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center;">
 <input id="anon-url" value="${escAttr(url)}" placeholder="Ссылка на резюме на HH (необязательно)" style="flex:1;min-width:220px;padding:6px 8px;border:1px solid var(--border-med);border-radius:6px;font-size:12px;">
 <button class="btn btn-primary" onclick="HR.saveAnonContacts()"><i class="ti ti-device-floppy"></i> Сохранить данные</button>
+<button class="btn" onclick="HR.rejectLead('${c.id}')" title="Убрать из списка. Резюме не удаляется: если оно снова попадётся на HH, ассистент сразу скажет, что оно уже оценено"><i class="ti ti-x"></i> Не подходит — убрать</button>
 ${link}
 </div>`;
 }
@@ -1814,12 +1858,7 @@ function openCandidate(id) {
   document.getElementById('i-transcript').value = c.transcript || '';
   document.getElementById('interview-content').innerHTML = c.interviewHTML || '';
   if (!c.resumeHTML && c.rawAnalysis) c.resumeHTML = resultBox('Анализ резюме · ' + c.name, c.rawAnalysis) + (isAnonName(c.name) ? '' : crmExportBox(c.id));
-  document.getElementById('resume-content').innerHTML = c.resumeHTML || `
-<div class="empty" style="margin-bottom:16px;"><i class="ti ti-file-text"></i><p>Анализ резюме ещё не проводился</p></div>
-<button class="btn btn-primary btn-full" style="margin-bottom:14px;" onclick="HR.reAnalyzeCandidate()">
-<i class="ti ti-sparkles"></i> Проанализировать резюме
-</button>
-${isAnonName(c.name) ? '' : crmExportBox(c.id)}`;
+  document.getElementById('resume-content').innerHTML = c.resumeHTML || analysisPlaceholder(c);
   renderAnonBlock(c);
   renderFeedbackBlock(c);
   // Показываем кнопку копирования для активной вкладки
@@ -2189,6 +2228,17 @@ function buildPrompt(type) {
 
 // ── API ───────────────────────────────────────────────────────────
 let _apiBusy = false;
+// Понятные сообщения вместо сырых ошибок шлюза. Исходный текст ошибки оставляем в конце:
+// по номеру запроса (request id) поддержка шлюза находит его в своих журналах.
+function friendlyApiError(raw) {
+  const m = String(raw || '');
+  if (/insufficient.*quota|quota.*insufficient|insufficient_user_quota|insufficient.*balance|недостаточно.*(средств|квот)/i.test(m))
+    return 'Шлюзу не хватает средств или лимита для этого запроса. Проверь в кабинете apinet.cloud: 1) баланс после пополнения, 2) нет ли отдельного лимита именно у этого API-ключа (пополнение счёта лимит ключа не меняет). Если всё в порядке, выбери в «Настройках» модель подешевле. Текст ошибки: ' + m;
+  if (/model.*(not found|not exist|not support|unavailable)|no available channel|не найден.*модел/i.test(m))
+    return 'Шлюз не знает такую модель или у вашего ключа нет к ней доступа. Выбери другую модель в «Настройках» (кнопка «Показать модели, доступные у шлюза»). Текст ошибки: ' + m;
+  return m;
+}
+
 async function callAPI({ system, user, loadingEl, onSuccess, onError, maxTokens, timeoutMs, model }) {
   if (!state.apiKey) { onError('Сначала укажи API ключ в разделе «Настройки»'); return; }
   // Защита от повторного нажатия: пока запрос идёт, второй клик не запускает
@@ -2232,7 +2282,7 @@ async function callAPI({ system, user, loadingEl, onSuccess, onError, maxTokens,
       ? `ИИ не ответил за ${Math.round((timeoutMs || 90000) / 1000)} секунд (похоже на перегрузку сервиса). Попробуй ещё раз.`
       : /Failed to fetch|NetworkError|ERR_/i.test(e.message)
       ? 'Не удалось связаться с ИИ (проблема сети или неверный API-ключ). Проверь интернет и ключ в «Настройках» и попробуй снова.'
-      : e.message;
+      : friendlyApiError(e.message);
     try { loadingEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
     _apiBusy = false;
     onError(msg);
@@ -3167,6 +3217,22 @@ function applyIncomingResume(payload) {
     }
   }
 
+  // Холодный поиск: если это резюме уже есть в ассистенте (по номеру на HH) — не анализируем
+  // заново и не тратим деньги, а открываем готовую карточку.
+  const rid = payload.resumeId || ((String(hhUrl).match(/resume\/([0-9a-f]{8,})/i) || [])[1] || '');
+  if (rid && !(payload.name && String(payload.name).trim())) {
+    const prior = state.candidates.find(x => (x.hhUrl || '').includes(rid) && (!state.currentVacancyId || x.vacancyId === state.currentVacancyId));
+    if (prior) {
+      state.currentCandidateId = prior.id;
+      const label = prior.verdict === 'green' ? '🟢 подходит' : prior.verdict === 'yellow' ? '🟡 уточнить' : prior.verdict === 'red' ? '🔴 не подходит' : 'без оценки';
+      toast('Это резюме уже есть в ассистенте: ' + label + (prior.archived ? ' (в архиве)' : '') + '. Повторный анализ не запускаю.');
+      openCandidate(prior.id);
+      if (ts) window._lastAppliedResumeTs = ts;
+      localStorage.removeItem('hh_resume_incoming');
+      return;
+    }
+  }
+
   // Заполняем поля
   if (name) document.getElementById('c-name').value = name;
   if (resume) document.getElementById('c-resume').value = resume;
@@ -3209,8 +3275,11 @@ function applyIncomingResume(payload) {
   // Автоанализ (галочка в расширении). Только если вакансия определена
   // однозначно — иначе резюме оценилось бы под чужие требования.
   if (payload.autoAnalyze && resume && state.currentCandidateId) {
-    if (vacMatched) autoAnalyzeCandidate(state.currentCandidateId);
-    else {
+    if (vacMatched) {
+      const aid = state.currentCandidateId;
+      autoAnalyzeCandidate(aid);
+      openCandidate(aid); // сразу открываем карточку: анализ идёт здесь, на экране расширения ждать не нужно
+    } else {
       const cc = state.candidates.find(x => x.id === state.currentCandidateId);
       if (cc) { cc.autoError = 'Вакансия «' + (vacancy || '—') + '» не найдена в ассистенте'; save(); }
       toast('Автоанализ пропущен: вакансия «' + (vacancy || '—') + '» не найдена в ассистенте — выбери её вручную');
