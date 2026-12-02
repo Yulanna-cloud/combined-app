@@ -60,6 +60,9 @@
       <button class="nav-btn" id="nav-leads" onclick="HR.showPanel('leads')">
         <i class="ti ti-lock-open"></i> К покупке контактов <span id="leads-count" style="display:none;margin-left:6px;padding:0 7px;border-radius:10px;background:#2e7d32;color:#fff;font-size:11px;font-weight:700;"></span>
       </button>
+      <button class="nav-btn" id="nav-rereview" onclick="HR.showPanel('rereview')">
+        <i class="ti ti-history"></i> Пересмотр архива
+      </button>
       <button class="nav-btn" id="nav-companies" onclick="HR.showPanel('companies')">
         <i class="ti ti-building"></i> Компании
       </button>
@@ -228,6 +231,20 @@
       </div>
 
       <!-- Rating panel -->
+      <div class="panel" id="panel-rereview" style="display:none;">
+        <div class="info-box info-blue" style="margin-bottom:12px;">
+          <i class="ti ti-info-circle"></i>
+          <span>Когда требования к вакансии изменились, ИИ заново оценит отказанных кандидатов (архив) по новым требованиям и соберёт список тех, кого стоит рассмотреть снова. Идёт в фоне, по одному резюме. Сначала сделайте пробный прогон на 10 резюме и проверьте, что ИИ понял задачу правильно.</span>
+        </div>
+        <div id="rr-vacancy" style="font-size:13px;margin-bottom:8px;"></div>
+        <label style="font-size:12px;font-weight:700;">Что изменилось в требованиях (ИИ учтёт это приоритетнее старого текста вакансии; можно править)</label>
+        <textarea id="rr-note" rows="13" onchange="HR.saveRereviewNote()" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border-med);border-radius:6px;font-size:12.5px;font-family:inherit;margin:4px 0 6px;"></textarea>
+        <div id="rr-model" class="field-hint" style="margin-bottom:8px;"></div>
+        <div id="rr-buttons" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+        <div id="rr-progress"></div>
+        <div id="rr-results"></div>
+      </div>
+
       <div class="panel" id="panel-leads" style="display:none;">
         <div class="info-box info-blue" style="margin-bottom:12px;">
           <i class="ti ti-info-circle"></i>
