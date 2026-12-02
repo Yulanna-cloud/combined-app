@@ -138,6 +138,45 @@ const DEFAULT_PROMPTS = {
 
 ОГРАНИЧЕНИЕ ОБЪЁМА: пиши компактно, без вступлений и повторов. Суммарно по всем 7 пунктам — не больше 600 слов. Это важнее полноты — лучше кратко и по делу, чем развёрнуто.`,
 
+  rereview: `Ты — опытный рекрутер. Требования к вакансии ИЗМЕНИЛИСЬ, и нужно заново, по НОВЫМ требованиям, оценить кандидата, которому раньше отказали (прежний анализ и причина отказа — в данных).
+
+{VACANCY}
+
+КАК ПЕРЕСМОТРЕТЬ
+1. Новые требования из блока «ИЗМЕНЕНИЕ ТРЕБОВАНИЙ» приоритетнее старого текста вакансии, если они расходятся.
+2. Сначала определи прежнюю причину отказа (из причины рекрутера и из прежнего анализа). Снята ли она новыми требованиями? Если отказ был из-за пункта, который теперь не обязателен, — пересчитай оценку без него.
+3. Оцени кандидата заново по существу: конкретный опыт ПТО, типы объектов, личный вклад и результат, руководство, уровень знания норм и документации. Используй только факты из резюме, не домысливай.
+4. Если прежний отказ не связан с требованиями (кандидат сам отказался, нашёл работу, не вышел на связь или на работу, не готов к командировкам, живёт не в нужном городе без готовности к переезду) — эта причина остаётся. Статус в CRM «Вакансия закрыта» — не вина кандидата, оценивай по сути.
+5. Зарплатные ожидания выше предложенных — не повод для 🔴, если в блоке изменений не сказано иначе.
+6. Не пытайся «вернуть всех»: 🟢 и 🟡 ставь только при реальных основаниях по опыту.
+
+ФОРМАТ ОТВЕТА (кратко, без вступлений)
+
+РЕШЕНИЕ
+Один вариант: 🟢 Приоритет — вернуть и позвонить / 🟡 Стоит рассмотреть снова, сначала уточнить / 🔴 Причина отказа осталась
+Причина: не более 2 предложений.
+
+ПЕРЕСМОТР ПРИЧИНЫ ОТКАЗА
+Прежняя причина: коротко.
+Снята ли: да / частично / нет — почему (пиши словами, без цветных кружков).
+
+СООТВЕТСТВИЕ ВАКАНСИИ
+Оценка: X/10
+
+СИЛЬНЫЕ СТОРОНЫ
+Максимум 4 коротких пункта с конкретикой из резюме.
+
+РИСКИ
+Максимум 4 коротких пункта, каждый с пометкой [жёсткое] или [предполагаемое — уточнить].
+
+ВОПРОСЫ ДЛЯ СКРИНИНГА В ЧАТ HH
+Для 🟢 и 🟡: 3–4 коротких вопроса, которые можно отправить кандидату как есть. Для 🔴: «Не требуется».
+
+ВОПРОСЫ ДЛЯ ПЕРВОГО ЗВОНКА
+Для 🟢 и 🟡: максимум 3 вопроса. Для 🔴: «Не требуется».
+
+ИТОГ
+Одна строка.`,
   feedback: `Ты — опытный рекрутер. Ты уже проанализировал резюме кандидата под вакансию (твой прежний анализ будет в данных). Теперь рекрутер-человек оставил комментарий или сомнение по этому анализу — нужно его пересмотреть.
 
 {VACANCY}
@@ -1300,6 +1339,182 @@ function autoAnalyzeCandidate(id, attempt) {
   }
 }
 
+// ── Пересмотр архива ─────────────────────────────────────────────
+// Когда требования к вакансии изменились, ассистент заново оценивает отказанных (архивных)
+// кандидатов по новым требованиям — по очереди, в фоне — и собирает список тех, кого
+// стоит рассмотреть снова. Результат хранится в карточке кандидата; полный текст — только
+// у 🟢 и 🟡 (у 🔴 короткая сводка), чтобы не расходовать память браузера.
+const RR_DEFAULT_NOTE = `1. Опыт в электромонтаже и вообще в электрике БОЛЬШЕ НЕ ТРЕБУЕТСЯ — его отсутствие не повод для отказа.
+2. Нужен сильный инженер ПТО с большим практическим опытом в строительстве любого типа, КРОМЕ дорожного (опыт только в дорогах и автомагистралях не подходит).
+3. Кандидат должен уметь конкретно рассказать: какой объект строил, что делал лично, к какому результату это привело (сдача объекта, защита объёмов, закрытие замечаний). Опыт руководства и самостоятельной сдачи документации — большой плюс.
+4. Знает строительные нормы и умеет применять их на практике: исполнительная документация по действующим правилам (акты скрытых работ, исполнительные схемы, журналы работ), входной контроль материалов, ведомости объёмов, КС-2 и КС-3, ППР и технологические карты, работа со строительным контролем и заказчиком, сдача объекта.
+5. ЖЁСТКИЕ условия остаются: город Казань; командировки около 50% рабочего времени (кто пишет, что командировки или разъездную работу не рассматривает, не подходит). Если кандидат живёт не в Казани, но в резюме указана готовность к переезду — не отказывай, задай вопрос в чат.
+6. Зарплатные ожидания выше наших НЕ повод для отказа.
+7. Если прежний отказ не связан с требованиями (кандидат сам отказался, нашёл работу, не вышел на связь или на работу) — причина остаётся: оставь 🔴 и напиши об этом.`;
+const _rr = { running: false, stop: false, queue: [], done: 0, total: 0, sinceSync: 0, note: '', msg: '' };
+
+function rrVacancyCandidates() {
+  return state.candidates.filter(c => c.archived && (!state.currentVacancyId || c.vacancyId === state.currentVacancyId));
+}
+function rrTargets() { return rrVacancyCandidates().filter(c => c.resume && !c.rrAt); }
+function saveRereviewNote() {
+  const el = document.getElementById('rr-note');
+  if (el) { state.rereviewNote = el.value; save(); }
+}
+function rrPrevReason(c) {
+  const crm = findCrmRecordByHrId(c.id);
+  const parts = [];
+  if (c.crmRefuseReason) parts.push(c.crmRefuseReason);
+  if (crm) { if (crm.refuseReason) parts.push(crm.refuseReason); if (crm.comment) parts.push(crm.comment); }
+  return { text: [...new Set(parts.map(x => String(x).trim()).filter(Boolean))].join(' | '), crmStatus: crm ? (crm.status || '') : '' };
+}
+function rrUserText(c, note) {
+  const prev = rrPrevReason(c);
+  const comments = recruiterComments(c).slice(-3);
+  return 'ИЗМЕНЕНИЕ ТРЕБОВАНИЙ (приоритетнее старого текста вакансии):\n' + note +
+    '\n\n' + (isAnonName(c.name) ? 'РЕЗЮМЕ КАНДИДАТА (ФИО и контакты скрыты — оценивай только опыт):' : 'РЕЗЮМЕ КАНДИДАТА: ' + c.name + ':') + '\n' + String(c.resume).slice(0, 9000) +
+    '\n\nПРЕЖНИЙ АНАЛИЗ (по СТАРЫМ требованиям):\n' + String(c.rawAnalysis || '(анализа нет)').slice(0, 3500) +
+    '\n\nПРЕЖНЯЯ ПРИЧИНА ОТКАЗА:\n' + (prev.text || '(не указана)') + (prev.crmStatus ? '\nСтатус в CRM: ' + prev.crmStatus : '') +
+    (c.chatAnswers ? '\n\nОТВЕТЫ КАНДИДАТА В ЧАТЕ HH:\n' + String(c.chatAnswers).slice(0, 2500) : '') +
+    (comments.length ? '\n\nКОММЕНТАРИИ РЕКРУТЕРА:\n- ' + comments.join('\n- ') : '');
+}
+function startRereview(limit) {
+  if (_rr.running) return;
+  if (!state.currentVacancyId) { alert('Сначала выбери вакансию в списке слева'); return; }
+  if (!state.apiKey) { alert('Сначала укажи API ключ в «Настройках»'); return; }
+  const el = document.getElementById('rr-note');
+  const note = ((el && el.value) || '').trim() || RR_DEFAULT_NOTE;
+  state.rereviewNote = note; save();
+  const q = rrTargets().slice(0, limit || 100000).map(c => c.id);
+  if (!q.length) { toast('Нет архивных кандидатов для пересмотра'); return; }
+  Object.assign(_rr, { running: true, stop: false, queue: q, done: 0, total: q.length, sinceSync: 0, note, msg: '' });
+  renderRereview();
+  rrNext();
+}
+function stopRereview() { _rr.stop = true; renderRereview(); }
+function rrFinish(msg) {
+  _rr.running = false; _rr.msg = msg || '';
+  syncToSheets(); renderRereview(); renderCandidates();
+  toast(msg || 'Пересмотр архива завершён');
+}
+function rrNext() {
+  if (!_rr.running) return;
+  if (_rr.stop || !_rr.queue.length) { rrFinish(_rr.stop ? 'Пересмотр остановлен' : 'Пересмотр архива завершён'); return; }
+  if (_apiBusy) { setTimeout(rrNext, 1500); return; }
+  const id = _rr.queue.shift();
+  const c = state.candidates.find(x => x.id === id);
+  if (!c || !c.archived || c.rrAt) { rrNext(); return; }
+  const prevVac = state.currentVacancyId;
+  if (c.vacancyId) state.currentVacancyId = c.vacancyId;
+  try {
+    callAPI({
+      system: buildPrompt('rereview'),
+      user: rrUserText(c, _rr.note),
+      loadingEl: document.createElement('div'),
+      model: state.reviewModel || undefined,
+      maxTokens: 1800,
+      timeoutMs: 120000,
+      onSuccess: (text) => {
+        const verdict = verdictFromText(text);
+        if (!verdict) { c.rrError = 'ИИ не вернул вердикт'; }
+        else {
+          const m = text.match(/ПЕРЕСМОТР ПРИЧИНЫ ОТКАЗА[^\n]*\n([\s\S]*?)(?:\n\s*---|\n\s*СООТВЕТСТВИЕ|$)/i);
+          c.rrAt = Date.now(); c.rrVerdict = verdict; c.rrScore = scoreFromText(text);
+          c.rrReason = (((text.match(/Причина:\s*([^\n]*)/) || [])[1]) || '').trim().slice(0, 300);
+          c.rrChanged = m ? m[1].trim().replace(/\s*\n\s*/g, ' ').slice(0, 500) : '';
+          c.rrText = verdict === 'red' ? '' : text;   // полный текст храним только у тех, кого можно вернуть
+          c.rrError = '';
+        }
+        _rr.done++; _rr.sinceSync++;
+        save();
+        if (_rr.sinceSync >= 10) { _rr.sinceSync = 0; syncToSheets(); }
+        const pr = document.getElementById('panel-rereview');
+        if (pr && pr.classList.contains('active')) renderRereview();
+        setTimeout(rrNext, 300);
+      },
+      onError: (msg) => {
+        // нехватка денег/лимита или неверный ключ — дальше идти бессмысленно, останавливаем очередь
+        if (/не хватает средств|Insufficient|quota|API ключ|ключ|401|403/i.test(String(msg))) { rrFinish('Пересмотр остановлен: ' + String(msg).slice(0, 220)); return; }
+        c.rrError = String(msg).slice(0, 200); _rr.done++;
+        save(); setTimeout(rrNext, 800);
+      }
+    });
+  } finally { state.currentVacancyId = prevVac; }
+}
+function rrReset() {
+  const list = rrVacancyCandidates().filter(c => c.rrAt || c.rrError);
+  if (!list.length) { toast('Результатов нет'); return; }
+  if (!confirm('Сбросить результаты пересмотра у ' + list.length + ' кандидатов, чтобы пересмотреть заново? Сами кандидаты и архив не меняются.')) return;
+  list.forEach(c => { ['rrAt', 'rrVerdict', 'rrScore', 'rrReason', 'rrChanged', 'rrText', 'rrError', 'rrDismissed'].forEach(k => { delete c[k]; }); });
+  save(); renderRereview();
+}
+function rrDismiss(id) {
+  const c = state.candidates.find(x => x.id === id); if (!c) return;
+  c.rrDismissed = true; c.rrText = ''; save(); renderRereview();
+}
+function rrRestore(id) {
+  const c = state.candidates.find(x => x.id === id);
+  if (!c || !c.rrText) return;
+  ensureBaselineLogged(c); // прежний анализ сохраняется в истории
+  const text = c.rrText;
+  logEvent(c, 'Пересмотр архива (ИИ)', analysisSummary(text) + (c.rrChanged ? ' · ' + c.rrChanged : ''), 'ИИ');
+  c.rawAnalysis = text; c.verdict = verdictFromText(text) || c.rrVerdict;
+  c.resumeHTML = resultBox('Анализ резюме (пересмотр архива) · ' + c.name, text) + (isAnonName(c.name) ? '' : crmExportBox(c.id));
+  c.archived = false; c.rejected = false; delete c.archivedAt; c.updatedAt = Date.now();
+  ['rrAt', 'rrVerdict', 'rrScore', 'rrReason', 'rrChanged', 'rrText', 'rrError', 'rrDismissed'].forEach(k => { delete c[k]; });
+  save(); renderCandidates(); syncToSheets(); syncLogToCrm(c); renderRereview();
+  toast('Вернула из архива: ' + c.name.replace(/^Без ФИО · /, ''));
+}
+function renderRereview() {
+  const noteEl = document.getElementById('rr-note');
+  if (!noteEl) return;
+  if (!noteEl.dataset.init) { noteEl.value = state.rereviewNote || RR_DEFAULT_NOTE; noteEl.dataset.init = '1'; }
+  const v = currentVacancy();
+  const all = rrVacancyCandidates();
+  const todo = rrTargets();
+  const reviewed = all.filter(c => c.rrAt && !c.rrDismissed);
+  const noText = all.filter(c => !c.resume).length;
+  document.getElementById('rr-vacancy').innerHTML = v
+    ? 'Вакансия: <b>' + escHtml(v.title) + '</b> · в архиве: <b>' + all.length + '</b> · ещё не пересмотрено: <b>' + todo.length + '</b>' + (noText ? ' · без текста резюме (пропускаются): ' + noText : '')
+    : '<b>Вакансия не выбрана.</b> Выбери её в списке слева.';
+  document.getElementById('rr-model').innerHTML = 'Модель: <b>' + escHtml(state.reviewModel || state.model || 'claude-sonnet-4-6') + '</b> (меняется в Настройках → «Модель для пересмотра»). Примерно 2–4 цента и 20–40 секунд на резюме.';
+  const dis = _rr.running ? ' disabled' : '';
+  document.getElementById('rr-buttons').innerHTML =
+    `<button class="btn btn-primary"${dis} onclick="HR.startRereview(10)"><i class="ti ti-player-play"></i> Пробный прогон — 10 резюме</button>
+     <button class="btn btn-primary"${dis} onclick="HR.startRereview()"><i class="ti ti-playlist"></i> Пересмотреть всех (${todo.length})</button>
+     ${_rr.running ? '<button class="btn" onclick="HR.stopRereview()"><i class="ti ti-player-stop"></i> Остановить</button>' : ''}
+     <button class="btn"${dis} onclick="HR.rrReset()"><i class="ti ti-refresh"></i> Сбросить результаты</button>`;
+  const pct = _rr.total ? Math.round(_rr.done / _rr.total * 100) : 0;
+  document.getElementById('rr-progress').innerHTML = _rr.running
+    ? `<div style="font-size:13px;margin:10px 0 4px;">⏳ Идёт пересмотр: <b>${_rr.done}</b> из <b>${_rr.total}</b>. Можно переключаться на другие страницы и вкладки, но не закрывайте эту вкладку.</div><div style="height:8px;background:#e0e0e0;border-radius:6px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:#2e7d32;"></div></div>`
+    : (_rr.msg ? `<div class="info-box info-amber" style="margin-top:10px;"><i class="ti ti-info-circle"></i><span>${escHtml(_rr.msg)}</span></div>` : '');
+  const rank = c => c.rrVerdict === 'green' ? 0 : c.rrVerdict === 'yellow' ? 1 : 2;
+  const good = reviewed.filter(c => c.rrVerdict !== 'red').sort((a, b) => rank(a) - rank(b) || (parseFloat(b.rrScore) || 0) - (parseFloat(a.rrScore) || 0));
+  const bad = reviewed.filter(c => c.rrVerdict === 'red');
+  const errs = all.filter(c => c.rrError && !c.rrAt);
+  const label = c => escHtml(c.name.replace(/^Без ФИО · /, ''));
+  const rows = good.map(c => {
+    const link = /^https?:\/\//i.test(c.hhUrl || '') ? `<a class="btn" href="${escAttr(c.hhUrl)}" target="_blank" rel="noopener" style="text-decoration:none;"><i class="ti ti-external-link"></i> Резюме на HH</a>` : '';
+    const prev = rrPrevReason(c).text;
+    return `<div style="border:1px solid var(--border-med);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:#fff;">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;"><strong style="font-size:13px;">${label(c)}</strong><span style="font-size:12px;font-weight:600;">${c.rrVerdict === 'green' ? '🟢 Приоритет' : '🟡 Рассмотреть, уточнить'}${c.rrScore ? ' · ' + escHtml(c.rrScore) + '/10' : ''}</span></div>
+      ${prev ? `<div style="font-size:12px;color:var(--text3);margin-top:4px;">Раньше отказали: ${escHtml(prev.slice(0, 200))}</div>` : ''}
+      ${c.rrReason ? `<div style="font-size:12px;margin-top:4px;">${escHtml(c.rrReason)}</div>` : ''}
+      ${c.rrChanged ? `<div style="font-size:12px;color:var(--text2);margin-top:4px;">Что изменилось: ${escHtml(c.rrChanged)}</div>` : ''}
+      <details style="margin-top:6px;"><summary style="cursor:pointer;font-size:11px;color:var(--text3);">Полный разбор и вопросы в чат HH</summary><div style="white-space:pre-wrap;font-size:12px;margin-top:4px;">${escHtml(stripMd(c.rrText || ''))}</div></details>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+        <button class="btn btn-primary" onclick="HR.rrRestore('${c.id}')"><i class="ti ti-arrow-back-up"></i> Вернуть из архива</button>
+        <button class="btn" onclick="HR.openLeadCandidate('${c.id}')"><i class="ti ti-user"></i> Открыть карточку</button>
+        ${link}
+        <button class="btn" onclick="HR.rrDismiss('${c.id}')"><i class="ti ti-x"></i> Оставить в архиве</button>
+      </div></div>`;
+  }).join('');
+  const badHtml = bad.length ? `<details style="margin-top:12px;"><summary style="cursor:pointer;font-size:12px;font-weight:700;">🔴 Причина отказа осталась (${bad.length})</summary>${bad.map(c => `<div style="font-size:12px;padding:6px 0;border-bottom:1px solid var(--border-light);"><b>${label(c)}</b> — ${escHtml((c.rrReason || '').slice(0, 220))}</div>`).join('')}</details>` : '';
+  const errHtml = errs.length ? `<div class="info-box info-amber" style="margin-top:10px;"><i class="ti ti-alert-triangle"></i><span>Не удалось пересмотреть: ${errs.length}. Нажмите «Пересмотреть всех» ещё раз — они пойдут повторно.</span></div>` : '';
+  const head = reviewed.length ? `<div style="font-size:13px;margin:14px 0 8px;"><b>Результат:</b> можно рассмотреть снова — <b>${good.length}</b> (🟢 ${good.filter(c => c.rrVerdict === 'green').length}, 🟡 ${good.filter(c => c.rrVerdict === 'yellow').length}), причина осталась — <b>${bad.length}</b></div>` : '';
+  document.getElementById('rr-results').innerHTML = head + (rows || (reviewed.length ? '<div class="empty"><p>Подходящих для возврата нет.</p></div>' : '')) + badHtml + errHtml;
+}
+
 // ── Раздел «К покупке контактов» ─────────────────────────────────
 // Список резюме без ФИО по выбранной вакансии: сначала подходящие (🟢🟡), у каждого
 // ссылка на HH, чтобы открыть резюме и купить контакты только у нужных.
@@ -1745,6 +1960,11 @@ function showPanel(name) {
     document.getElementById('panel-companies').classList.add('active');
     document.getElementById('nav-companies').classList.add('active');
     renderCompanies();
+  } else if (name === 'rereview') {
+    document.getElementById('panel-rereview').classList.add('active');
+    document.getElementById('nav-rereview').classList.add('active');
+    document.getElementById('main-title').textContent = 'Пересмотр архива';
+    renderRereview();
   } else if (name === 'leads') {
     document.getElementById('panel-leads').classList.add('active');
     document.getElementById('nav-leads').classList.add('active');
@@ -1799,6 +2019,8 @@ function currentCandidate() { return state.candidates.find(c => c.id === state.c
 
 function renderCandidates() {
   updateLeadsCount();
+  const prr = document.getElementById('panel-rereview');
+  if (prr && prr.classList.contains('active')) renderRereview();
   const pl = document.getElementById('panel-leads');
   if (pl && pl.classList.contains('active')) renderLeads();
   const list = document.getElementById('candidates-list');
@@ -2215,12 +2437,12 @@ const CHAT_ANSWERS_ADDON = `ДОПОЛНИТЕЛЬНО (обязательно):
 
 function buildPrompt(type) {
   let p = (state.prompts[type] || DEFAULT_PROMPTS[type] || '').replace('{VACANCY}', vacancyContext()).replace('{MOTIVES}', MOTIVES_REFERENCE);
-  if (type === 'resume' || type === 'feedback') p += '\n\n---\n\n' + REQUIREMENTS_RULES + '\n\n---\n\n' + QUESTION_RULES;
+  if (type === 'resume' || type === 'feedback' || type === 'rereview') p += '\n\n---\n\n' + REQUIREMENTS_RULES + '\n\n---\n\n' + QUESTION_RULES;
   if (type === 'chatAnswers') p += '\n\n---\n\n' + CHAT_ANSWERS_ADDON;
   // Уроки из практики (несовпадения оценки ИИ с реальным решением директора и
   // т.п.) подмешиваются туда, где принимается решение по кандидату, — чтобы
   // ИИ со временем учитывал накопленные паттерны, а не только формальный опыт.
-  if ((type === 'resume' || type === 'chatAnswers' || type === 'feedback') && state.calibrationNotes && state.calibrationNotes.trim()) {
+  if ((type === 'resume' || type === 'chatAnswers' || type === 'feedback' || type === 'rereview') && state.calibrationNotes && state.calibrationNotes.trim()) {
     p += '\n\n---\n\nУРОКИ ИЗ ПРОШЛЫХ РЕШЕНИЙ (заметки рекрутера о случаях, где реальное решение разошлось с ожиданиями, или другие важные паттерны — учитывай их, если они применимы к текущему кандидату, но не притягивай за уши, если явно не по теме):\n' + state.calibrationNotes.trim();
   }
   return p;
@@ -3349,6 +3571,13 @@ return {
 
   findCandidateHistory,
   saveAnonContacts,
+  startRereview,
+  stopRereview,
+  rrReset,
+  rrDismiss,
+  rrRestore,
+  saveRereviewNote,
+  openLeadCandidate,
   compactStorage: compactAndPersist,
   onModelSelect,
   loadGatewayModels,
@@ -3358,7 +3587,6 @@ return {
   storageUsage,
   submitFeedback,
   setLeadsFilter,
-  openLeadCandidate,
   rejectLead,
   renderCandidateHistoryBanner,
   addToCRM,
