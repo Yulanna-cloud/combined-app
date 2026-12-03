@@ -1357,6 +1357,15 @@ function rrVacancyCandidates() {
   return state.candidates.filter(c => c.archived && (!state.currentVacancyId || c.vacancyId === state.currentVacancyId));
 }
 function rrTargets() { return rrVacancyCandidates().filter(c => c.resume && !c.rrAt); }
+// Актуальные требования вакансии: подставляем готовый текст (без электрики) — его можно править
+const ACTUAL_REQ_DEFAULT = RR_DEFAULT_NOTE.split('\n').filter(l => !/^7\./.test(l)).join('\n');
+function fillActualReqDefault() {
+  const el = document.getElementById('v-actualreq');
+  if (!el) return;
+  if (el.value.trim() && !confirm('Заменить текущий текст в поле «Актуальные требования» готовым?')) return;
+  el.value = ACTUAL_REQ_DEFAULT;
+  toast('Текст подставлен. Проверь его и нажми «Сохранить вакансию».');
+}
 function saveRereviewNote() {
   const el = document.getElementById('rr-note');
   if (el) { state.rereviewNote = el.value; save(); }
@@ -1730,6 +1739,7 @@ function fillVacancyForm() {
   document.getElementById('v-company').value = v.company || '';
   document.getElementById('v-site').value = v.site || '';
   document.getElementById('v-notes').value = v.notes || '';
+  document.getElementById('v-actualreq').value = v.actualReq || '';
   document.getElementById('v-pub-source').value = v.pubSource || '';
   document.getElementById('v-pub-cost').value = v.pubCost || '';
   document.getElementById('v-pub-opened').value = v.pubOpened || '';
@@ -1750,10 +1760,10 @@ function saveVacancy() {
   const companyId = document.getElementById('v-company-id').value;
   if (state.currentVacancyId) {
     const v = currentVacancy();
-    if (v) { v.title = title; v.desc = document.getElementById('v-desc').value; v.companyId = companyId; v.company = document.getElementById('v-company').value; v.site = document.getElementById('v-site').value; v.notes = document.getElementById('v-notes').value; Object.assign(v, pub); }
+    if (v) { v.title = title; v.desc = document.getElementById('v-desc').value; v.companyId = companyId; v.company = document.getElementById('v-company').value; v.site = document.getElementById('v-site').value; v.notes = document.getElementById('v-notes').value; v.actualReq = document.getElementById('v-actualreq').value; Object.assign(v, pub); }
   } else {
     const id = 'v_' + Date.now();
-    state.vacancies.push({ id, title, desc: document.getElementById('v-desc').value, companyId, company: document.getElementById('v-company').value, site: document.getElementById('v-site').value, notes: document.getElementById('v-notes').value, ...pub });
+    state.vacancies.push({ id, title, desc: document.getElementById('v-desc').value, companyId, company: document.getElementById('v-company').value, site: document.getElementById('v-site').value, notes: document.getElementById('v-notes').value, actualReq: document.getElementById('v-actualreq').value, ...pub });
     state.currentVacancyId = id;
   }
   save(); renderVacancySelect(); renderCandidates(); toast('Вакансия сохранена');
@@ -1776,7 +1786,7 @@ function duplicateVacancy() {
   if (state.vacancies.some(x => x.title === title)) { alert('Вакансия с таким названием уже есть'); return; }
   const id = 'v_' + Date.now();
   state.vacancies.push({
-    id, title, desc: v.desc, companyId: v.companyId, company: v.company, site: v.site, notes: v.notes,
+    id, title, desc: v.desc, companyId: v.companyId, company: v.company, site: v.site, notes: v.notes, actualReq: v.actualReq || '',
     pubSource: v.pubSource || '', pubCost: '', pubOpened: '', pubClosed: '', pubResponses: ''
   });
   state.currentVacancyId = id;
@@ -2399,6 +2409,9 @@ function vacancyContext() {
   const companyDesc = effectiveCompanyDesc(v);
   if (companyDesc) parts.push('О КОМПАНИИ:\n' + companyDesc);
   if (v.notes) parts.push('КОММЕНТАРИИ РЕКРУТЕРА:\n' + v.notes);
+  // Самые свежие требования: перекрывают всё, что выше, чтобы старые формулировки в описании
+  // вакансии, в описании компании или в комментариях не тянули оценку назад.
+  if (v.actualReq && v.actualReq.trim()) parts.push('АКТУАЛЬНЫЕ ТРЕБОВАНИЯ (самые свежие, ПРИОРИТЕТНЕЕ описания вакансии, описания компании, комментариев рекрутера и «уроков из практики»; если что-то из них противоречит — следуй этому блоку и не ссылайся на устаревшее):\n' + v.actualReq.trim());
   return parts.join('\n\n');
 }
 
@@ -3572,6 +3585,7 @@ return {
   findCandidateHistory,
   saveAnonContacts,
   startRereview,
+  fillActualReqDefault,
   stopRereview,
   rrReset,
   rrDismiss,
