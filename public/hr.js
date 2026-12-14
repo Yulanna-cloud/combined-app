@@ -833,7 +833,7 @@ function memoryBreakdown() {
   const lenOf = v => (v == null ? 0 : (typeof v === 'string' ? v.length : JSON.stringify(v).length));
   const groups = [
     ['Тексты резюме (хранятся сжатыми)', ['resume']],
-    ['Анализы ИИ', ['rawAnalysis', 'rawAnalysisQuestions', 'rawAnalysisInterview', 'rawAnalysisChatAnswers']],
+    ['Анализы ИИ', ['rawAnalysis', 'rawAnalysisQuestions', 'rawAnalysisInterview', 'rawAnalysisChatAnswers', 'rawCallQuestions']],
     ['Готовая разметка анализов (восстанавливается сама)', ['resumeHTML', 'questionsHTML', 'interviewHTML', 'chatAnswersHTML']],
     ['Расшифровки интервью', ['transcript']],
     ['Ответы кандидатов в чате', ['chatAnswers']],
@@ -2087,6 +2087,7 @@ function openCandidate(id) {
   document.getElementById('questions-content').innerHTML = c.questionsHTML || '';
   document.getElementById('ca-answers').value = c.chatAnswers || '';
   document.getElementById('chatanswers-content').innerHTML = c.chatAnswersHTML || '';
+  document.getElementById('callq-content').innerHTML = c.rawCallQuestions ? resultBox('Вопросы для звонка · ' + c.name, c.rawCallQuestions) : '';
   document.getElementById('i-transcript').value = c.transcript || '';
   document.getElementById('interview-content').innerHTML = c.interviewHTML || '';
   if (!c.resumeHTML && c.rawAnalysis) c.resumeHTML = resultBox('Анализ резюме · ' + c.name, c.rawAnalysis) + (isAnonName(c.name) ? '' : crmExportBox(c.id));
@@ -2448,6 +2449,63 @@ const CHAT_ANSWERS_ADDON = `ДОПОЛНИТЕЛЬНО (обязательно):
 Что изменилось: 1–2 предложения — как ответы повлияли на прежнюю оценку.
 Комментарии рекрутера — новая вводная, а не приказ. Прямой ответ кандидата на формальную проверку (образование, формат, график, занятость) засчитывай.
 Оценивай ответ по СУТИ, а не по тону. Если кандидат переспросил, возмутился или ответил общими словами, а вопрос был нечётким или касался универсальных вещей — это недостаток вопроса, а не уклончивость кандидата: не снижай за это оценку, а предложи 1–2 уточняющих вопроса простым языком (по конкретному объекту и документам). Честный ответ «этого не делал» засчитывай как отсутствие опыта по этому пункту, но не как обман.`;
+
+// ── Вопросы для звонка ────────────────────────────────────────────
+// Для вакансий, где видео-собеседования нет и всё решается по телефону. Промт лежит в коде
+// (а не в «Промте анализа»), чтобы сохранённые в браузере промты его не перекрывали.
+const CALL_QUESTIONS_PROMPT = `Ты — опытный рекрутер. Кандидат уже прошёл анализ резюме и ответил на уточняющие вопросы в чате HH. Видео-собеседования по этой вакансии НЕ будет — всё решится по телефону. Составь вопросы для звонка, чтобы за 15–20 минут по-настоящему раскрыть кандидата.
+
+{VACANCY}
+
+ПРАВИЛА
+1. Вопросов не больше 8 (лучше 6–7). Только те, ответы на которые могут изменить решение. Каждый вопрос — одна тема, 1–2 короткие фразы, удобные для произнесения вслух по телефону.
+2. Спрашивай про КОНКРЕТНЫЙ случай из практики кандидата («расскажите про последнее дело / последний договор: что было, что лично делали вы, чем закончилось»), а не «знаете ли вы X» (на «да» ничего не узнаешь). Не проверяй знание терминов и статей наизусть.
+3. НЕ повторяй вопросы, которые уже задавали в чате HH, и не спрашивай то, что ясно из резюме и из ответов в чате. Если ответ в чате был расплывчатым — уточни его новым вопросом про конкретный случай.
+4. Пиши простым русским языком. Аббревиатуры не используй или расшифровывай в скобках.
+5. Если в данных есть блок АКТУАЛЬНЫЕ ТРЕБОВАНИЯ — он главнее остального. О том, что там названо необязательным или отменённым, не спрашивай.
+6. Жёсткие условия вакансии (город, формат работы, график, командировки), если кандидат о них ещё не ответил, проверь ОДНИМ коротким прямым вопросом: назови условие и спроси, подходит ли оно.
+7. Один вопрос про мотивацию и причину поиска работы — конкретный («что должно быть в новой работе, чтобы вы остались надолго»), без «расскажите о себе».
+8. Рекрутер не специалист в профессии кандидата, поэтому к каждому вопросу дай короткую подсказку, как оценить ответ: что слышно в сильном ответе и что должно насторожить. Простыми словами, 1 строка на каждое.
+9. Не выдумывай факты, которых нет в резюме и в ответах кандидата. Если кандидат ответил в чате честно «этого не делал» — это не обман, а отсутствие опыта по пункту.
+10. Если после ответов в чате звонить явно не стоит (жёсткое условие нарушено, ответы пустые или уклончивые по ключевому) — напиши одну строку «Звонить не стоит: причина» и больше ничего не пиши.
+
+ФОРМАТ ОТВЕТА (строго, без вступлений и заключений, без цветных значков)
+
+ЧТО НУЖНО ВЫЯСНИТЬ НА ЗВОНКЕ
+1–2 предложения.
+
+ВОПРОСЫ ДЛЯ ЗВОНКА
+1. [вопрос]
+Сильный ответ: [одна строка]
+Тревожный ответ: [одна строка]
+2. [вопрос]
+Сильный ответ: [одна строка]
+Тревожный ответ: [одна строка]
+(и так далее, до 8 вопросов)
+
+КРАСНЫЕ ФЛАГИ НА ЗВОНКЕ
+2–3 коротких пункта: что в манере или в ответах кандидата должно насторожить.
+
+Максимум 450 слов.`;
+
+const CALL_QUESTIONS_LEGAL = `ДОПОЛНЕНИЕ ДЛЯ ЮРИДИЧЕСКОЙ ВАКАНСИИ
+Проверяй реальный опыт юриста, а не знание законов. Темы, из которых выбирай вопросы (не больше одного на тему):
+— Договоры: какие договоры (подряд, субподряд, поставка и т.п.) вёл лично, что чаще всего правил в чужих проектах, какие условия считает самыми рискованными для компании и почему.
+— Споры и арбитраж: последнее дело, которое вёл лично (о чём спор, на чьей стороне компания, какая была позиция, чем закончилось); сколько дел вёл сам, а в скольких только помогал.
+— Претензии и взыскание долгов: как выстраивал претензионную работу, как взыскивал долг, что делал, когда должник не платил.
+— Работа внутри компании: как согласовывал договоры с руководством и другими отделами, что делал, когда руководитель хотел подписать договор с рискованными условиями, как отстаивал свою позицию.
+— Отрасль: если у кандидата был опыт в строительных, электромонтажных или инженерных компаниях — один вопрос про типичный спор или риск именно в этой сфере (например, срыв сроков, приёмка и оплата работ, ответственность за качество). Если такого опыта нет — спроси, как быстро он разберётся в отрасли и на каком примере из похожей сферы это проверить.
+В подсказках «Сильный ответ» опирайся на признаки: называет конкретный пример с ходом дела и итогом; говорит «я сделал», а не «мы делали»; честно называет, что не получилось. «Тревожный ответ»: общие слова без примера, не может назвать итог дела, путается в том, кто был стороной спора, перекладывает всё на руководство или коллег.`;
+
+function isLegalVacancy() {
+  const v = currentVacancy();
+  return !!(v && /юрист|юридич|правов|lawyer|legal/i.test(String(v.title || '')));
+}
+function buildCallQuestionsPrompt() {
+  let p = CALL_QUESTIONS_PROMPT.replace('{VACANCY}', () => vacancyContext());
+  if (isLegalVacancy()) p += '\n\n---\n\n' + CALL_QUESTIONS_LEGAL;
+  return p;
+}
 
 function buildPrompt(type) {
   let p = (state.prompts[type] || DEFAULT_PROMPTS[type] || '').replace('{VACANCY}', vacancyContext()).replace('{MOTIVES}', MOTIVES_REFERENCE);
@@ -2957,6 +3015,44 @@ function analyzeChatAnswers() {
   });
 }
 
+// Вопросы для звонка: берём вакансию, анализ резюме, ответы кандидата в чате HH и вердикт
+// по ним — и просим короткий список вопросов (до 8) с подсказками, как оценить ответ.
+function generateCallQuestions() {
+  const c = currentCandidate(); if (!c) return;
+  if (!c.rawAnalysis) { alert('Сначала нужен анализ резюме'); return; }
+  const el = document.getElementById('callq-content');
+  const typed = ((document.getElementById('ca-answers') || {}).value || '').trim();
+  const answers = typed || c.chatAnswers || '';
+  if (typed && typed !== c.chatAnswers) c.chatAnswers = typed;
+  const comments = recruiterComments(c);
+  // Системный промт собираем под вакансию САМОГО кандидата, не меняя выбранную в списке
+  const prevVac = state.currentVacancyId;
+  if (c.vacancyId) state.currentVacancyId = c.vacancyId;
+  let system;
+  try { system = buildCallQuestionsPrompt(); } finally { state.currentVacancyId = prevVac; }
+  callAPI({
+    system,
+    model: state.reviewModel || undefined,
+    user: resumeUserText(c.name, String(c.resume || '').slice(0, 7000)) +
+      `\n\nАНАЛИЗ РЕЗЮМЕ (включая вопросы, которые отправляли кандидату в чат HH):\n${String(c.rawAnalysis).slice(0, 4000)}` +
+      (answers ? `\n\nОТВЕТЫ КАНДИДАТА В ЧАТЕ HH:\n${answers.slice(0, 4000)}` : '\n\n(Ответов кандидата в чате пока нет — составь вопросы по резюме и анализу.)') +
+      (c.rawAnalysisChatAnswers ? `\n\nВЕРДИКТ ПО ОТВЕТАМ В ЧАТЕ:\n${String(c.rawAnalysisChatAnswers).slice(0, 3000)}` : '') +
+      (comments.length ? `\n\nКОММЕНТАРИИ РЕКРУТЕРА (новая вводная, а не приказ):\n- ${comments.join('\n- ')}` : ''),
+    loadingEl: el,
+    maxTokens: 1800,
+    timeoutMs: 120000,
+    onSuccess: (text) => {
+      c.rawCallQuestions = text;
+      const n = (text.match(/^\s*\d+\.\s/gm) || []).length;
+      logEvent(c, 'Вопросы для звонка (ИИ)', n ? 'Подготовлено вопросов для звонка: ' + n : text.split('\n')[0], 'ИИ');
+      save(); renderCandidates();
+      if (state.currentCandidateId === c.id) el.innerHTML = resultBox('Вопросы для звонка · ' + c.name, text);
+      syncToSheets(); syncLogToCrm(c);
+    },
+    onError: (msg) => { el.innerHTML = errorBox(msg); }
+  });
+}
+
 function analyzeInterview() {
   const c = currentCandidate(); if (!c) return;
   const transcript = document.getElementById('i-transcript').value.trim();
@@ -2997,7 +3093,7 @@ function encodeForSheets(candidates) {
   // Кодируем переносы строк чтобы Sheets не потерял структуру
   return candidates.map(c => {
     const encoded = {...c};
-    ['resume','rawAnalysis','rawAnalysisQuestions','rawAnalysisInterview','transcript'].forEach(field => {
+    ['resume','rawAnalysis','rawAnalysisQuestions','rawAnalysisInterview','rawCallQuestions','transcript'].forEach(field => {
       if (encoded[field]) encoded[field] = encoded[field].replace(/\n/g, '||NL||');
     });
     return encoded;
@@ -3008,7 +3104,7 @@ function decodeFromSheets(candidates) {
   // Декодируем переносы строк обратно
   return candidates.map(c => {
     const decoded = {...c};
-    ['resume','rawAnalysis','rawAnalysisQuestions','rawAnalysisInterview','transcript'].forEach(field => {
+    ['resume','rawAnalysis','rawAnalysisQuestions','rawAnalysisInterview','rawCallQuestions','transcript'].forEach(field => {
       if (decoded[field]) decoded[field] = decoded[field].replace(/\|\|NL\|\|/g, '\n');
     });
     return decoded;
@@ -3651,6 +3747,7 @@ return {
   fillVacancyForm,
   filteredCandidates,
   generateQuestions,
+  generateCallQuestions,
   generateMotivesForVacancy,
   getSavedRatings,
   load,
