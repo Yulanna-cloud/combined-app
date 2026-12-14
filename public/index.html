@@ -316,6 +316,11 @@
             <button class="btn" style="flex:0 0 auto;" onclick="HR.saveChatAnswersOnly()" title="Сохранить текст ответов без запуска ИИ — например, если анализ понадобится позже"><i class="ti ti-device-floppy"></i> Сохранить без анализа</button>
           </div>
           <div id="chatanswers-content"></div>
+          <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border-light);">
+            <button class="btn btn-full" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;" onclick="HR.generateCallQuestions()"><i class="ti ti-phone-call"></i> 📞 Вопросы для звонка</button>
+            <p class="field-hint">Для вакансий без видео-собеседования: до 8 вопросов для телефонного разговора с подсказками, как оценить ответ. Учитывает вакансию, анализ резюме и ответы кандидата в чате. Нажми ещё раз, чтобы составить заново (например, после новых ответов).</p>
+            <div id="callq-content"></div>
+          </div>
         </div>
         <div id="tab-compare" style="display:none;">
           <div style="padding:16px 0 8px;">
